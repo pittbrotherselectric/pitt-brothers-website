@@ -1,0 +1,52 @@
+name: PBE precise keyboard review (no deployment)
+on:
+  push:
+    branches: [main]
+    paths: [.github/qa/focus_check.py, .github/workflows/focus-check.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: pbe-browser-qa
+  cancel-in-progress: false
+jobs:
+  focus-review:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify exact corrected public assets
+        run: |
+          echo "dd961fc477feb20612f4104ef68474bcd6d84e3583741a8cdcd353449cfca5b3  pbe-browser-input.tar.xz" | sha256sum -c -
+          mkdir qa-input
+          tar -xJf pbe-browser-input.tar.xz -C qa-input
+          python qa-input/preview.py --prepare
+          python .github/qa/apply_corrections.py
+      - name: Install pinned browser runtime
+        run: |
+          python -m pip install playwright==1.51.0
+          python -m playwright install --with-deps chromium
+      - name: Independently review keyboard visibility
+        run: |
+          python qa-input/preview.py --site candidate --port 4174 > candidate-preview.log 2>&1 &
+          CAND_PID=$!
+          trap 'kill "$CAND_PID" 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 20); do
+            if curl -fsS http://127.0.0.1:4174/ -o /dev/null; then break; fi
+            sleep 1
+          done
+          python .github/qa/focus_check.py
+      - name: Save actual focus evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pbe-precise-keyboard-evidence
+          path: |
+            focus-evidence/
+            corrected-render-manifest.json
+          retention-days: 3
