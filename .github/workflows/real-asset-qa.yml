@@ -1,0 +1,57 @@
+name: PBE original-font QA (no deployment)
+on:
+  push:
+    branches: [main]
+    paths: [.github/qa/real_asset_qa.py, .github/workflows/real-asset-qa.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: pbe-browser-qa
+  cancel-in-progress: false
+jobs:
+  real-asset-qa:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify original public input and reconstruct exact assets
+        run: |
+          echo "dd961fc477feb20612f4104ef68474bcd6d84e3583741a8cdcd353449cfca5b3  pbe-browser-input.tar.xz" | sha256sum -c -
+          mkdir qa-input
+          tar -xJf pbe-browser-input.tar.xz -C qa-input
+          python qa-input/preview.py --prepare
+          python qa-input/run_browser_qa.py --self-test
+      - name: Install pinned browser and accessibility runtime
+        run: |
+          python -m pip install playwright==1.51.0
+          python -m playwright install --with-deps chromium
+          npm install --no-save --ignore-scripts --no-package-lock axe-core@4.10.3
+      - name: Test exact public assets with original fonts
+        run: |
+          python qa-input/preview.py --site baseline --port 4173 > baseline-preview.log 2>&1 &
+          BASE_PID=$!
+          python qa-input/preview.py --site candidate --port 4174 > candidate-preview.log 2>&1 &
+          CAND_PID=$!
+          trap 'kill "$BASE_PID" "$CAND_PID" 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 20); do
+            if curl -fsS http://127.0.0.1:4173/ -o /dev/null && curl -fsS http://127.0.0.1:4174/ -o /dev/null; then break; fi
+            sleep 1
+          done
+          python .github/qa/real_asset_qa.py "$PWD/node_modules/axe-core/axe.min.js"
+      - name: Preserve actual evidence for review
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pbe-original-font-qa-evidence
+          path: |
+            real-asset-evidence/
+            baseline-preview.log
+            candidate-preview.log
+          if-no-files-found: warn
+          retention-days: 3
