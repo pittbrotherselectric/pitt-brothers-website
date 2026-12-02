@@ -2,7 +2,7 @@ name: PBE precise keyboard review (no deployment)
 on:
   push:
     branches: [main]
-    paths: [.github/qa/focus_check.py, .github/workflows/focus-check.yml]
+    paths: [.github/qa/focus_check.py, .github/focus-assets/**, .github/workflows/focus-check.yml]
   workflow_dispatch:
 permissions:
   contents: read
@@ -27,6 +27,26 @@ jobs:
           tar -xJf pbe-browser-input.tar.xz -C qa-input
           python qa-input/preview.py --prepare
           python .github/qa/apply_corrections.py
+      - name: Verify final CSS focus-clearance correction
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import hashlib,json
+          src=Path('.github/focus-assets/styles.css').read_bytes()
+          assert hashlib.sha256(src).hexdigest()=='c3ca2983fa61cb1a4500513af2ca1e0c8b5f5d78dbdfa262f8e4df6cad640e88'
+          Path('qa-input/candidate/public/styles.css').write_bytes(src)
+          p=Path('corrected-render-manifest.json');m=json.loads(p.read_text())
+          m['files']['styles.css']=hashlib.sha256(src).hexdigest()
+          m['changes']['styles.css']=hashlib.sha256(src).hexdigest()
+          root=Path('qa-input/candidate/public')
+          assert {f.relative_to(root).as_posix():hashlib.sha256(f.read_bytes()).hexdigest() for f in root.rglob('*') if f.is_file()}==m['files']
+          p.write_text(json.dumps(m,indent=2))
+          q=Path('.github/qa/focus_check.py')
+          text=q.read_text()
+          assert text.count('for width in [390,768,1440]:')==1
+          q.write_text(text.replace('for width in [390,768,1440]:','for width in supplied.WIDTHS:'))
+          print('Exact final CSS verified; using the existing nine-width matrix')
+          PY
       - name: Install pinned browser runtime
         run: |
           python -m pip install playwright==1.51.0
