@@ -54,6 +54,11 @@ async def settle(page):
     await page.evaluate('async()=>{await document.fonts.ready;for(const i of document.images)i.loading="eager";await Promise.allSettled([...document.images].map(i=>i.decode()));}')
     await page.wait_for_timeout(300)
 
+async def decline_optional_tracking(page):
+    button=page.get_by_role('button',name='Decline optional tracking',exact=True)
+    if await button.count() and await button.is_visible():
+        await button.click()
+
 async def platform_fonts(page):
     cdp=await page.context.new_cdp_session(page)
     try:
@@ -103,6 +108,7 @@ async def main():
                             for width in WIDTHS if path=='/' else [390,768,1440]:
                                 await page.set_viewport_size({'width':width,'height':850 if width<768 else 900})
                                 response=await page.goto(origin+path,wait_until='load');await settle(page)
+                                await decline_optional_tracking(page)
                                 key=(path.strip('/') or 'home').replace('/','-').replace('.html','')
                                 directory=OUT/label;directory.mkdir(exist_ok=True)
                                 screenshot=directory/f'{key}-{width}.png'
@@ -113,6 +119,9 @@ async def main():
                                     row['arrowPlatformFonts']=await platform_fonts(page)
                                     for name,selector in [('footer','footer'),('hero-cta','.hero-actions .btn-lime')]:
                                         await page.locator(selector).first.screenshot(path=str(directory/f'{name}-{width}.png'),animations='disabled')
+                                    await page.locator('footer').scroll_into_view_if_needed()
+                                    await page.evaluate("() => {const f=document.querySelector('footer'),h=document.querySelector('.site-header');window.scrollTo(0,f.getBoundingClientRect().top+scrollY-(h?.getBoundingClientRect().height||0)-20);}")
+                                    await page.screenshot(path=str(directory/f'footer-visible-{width}.png'),animations='disabled')
                                 all_results['renders'].append(row)
                                 if width in [390,1440] and path in ['/','/services.html','/help-center.html','/bookings']:
                                     await page.add_script_tag(content=axe)
@@ -124,6 +133,7 @@ async def main():
                         all_results['interactions'].append({'release':label,'tests':await qa.home_interactions(page,5 if label=='baseline' else 6)})
                         for path in ['/','/bookings']:
                             await page.goto(origin+path,wait_until='load');await settle(page)
+                            await decline_optional_tracking(page)
                             all_results['keyboard'].append({'release':label,'path':path,'width':390,'walk':await keyboard_walk(page)})
                     finally:
                         await c.close()

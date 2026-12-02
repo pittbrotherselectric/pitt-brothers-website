@@ -2,7 +2,7 @@ name: PBE original-font QA (no deployment)
 on:
   push:
     branches: [main]
-    paths: [.github/qa/real_asset_qa.py, .github/workflows/real-asset-qa.yml]
+    paths: [.github/qa/**, .github/workflows/real-asset-qa.yml]
   workflow_dispatch:
 permissions:
   contents: read
@@ -27,6 +27,8 @@ jobs:
           tar -xJf pbe-browser-input.tar.xz -C qa-input
           python qa-input/preview.py --prepare
           python qa-input/run_browser_qa.py --self-test
+      - name: Verify exact reviewed public corrections
+        run: python .github/qa/apply_corrections.py
       - name: Install pinned browser and accessibility runtime
         run: |
           python -m pip install playwright==1.51.0
@@ -51,6 +53,7 @@ jobs:
           name: pbe-original-font-qa-evidence
           path: |
             real-asset-evidence/
+            corrected-render-manifest.json
             baseline-preview.log
             candidate-preview.log
           if-no-files-found: warn
