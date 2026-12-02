@@ -1,0 +1,67 @@
+name: PBE browser QA (no deployment)
+on:
+  push:
+    branches: [main]
+    paths: [pbe-browser-input.tar.xz]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: pbe-browser-qa
+  cancel-in-progress: false
+jobs:
+  browser-qa:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify and reconstruct exact public render assets
+        run: |
+          test -f pbe-browser-input.tar.xz
+          echo "dd961fc477feb20612f4104ef68474bcd6d84e3583741a8cdcd353449cfca5b3  pbe-browser-input.tar.xz" | sha256sum -c -
+          mkdir -p qa-input
+          tar -xJf pbe-browser-input.tar.xz -C qa-input
+          python qa-input/preview.py --prepare
+          python qa-input/run_browser_qa.py --self-test
+      - name: Install Chromium and accessibility test runtime
+        run: |
+          python -m pip install playwright==1.51.0
+          python -m playwright install --with-deps chromium
+          npm install --no-save --ignore-scripts --no-package-lock axe-core@4.10.3
+      - name: Capture local-only browser evidence
+        run: |
+          python qa-input/preview.py --site baseline --port 4173 > baseline-preview.log 2>&1 &
+          BASE_PID=$!
+          python qa-input/preview.py --site candidate --port 4174 > candidate-preview.log 2>&1 &
+          CAND_PID=$!
+          trap 'kill "$BASE_PID" "$CAND_PID" 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 20); do
+            if curl -fsS http://127.0.0.1:4173/ -o /dev/null && curl -fsS http://127.0.0.1:4174/ -o /dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:4173/ -o /dev/null
+          curl -fsS http://127.0.0.1:4174/ -o /dev/null
+          set +e
+          python qa-input/targeted_qa.py "$PWD/node_modules/axe-core/axe.min.js"
+          TARGET_EXIT=$?
+          python qa-input/run_browser_qa.py --baseline http://127.0.0.1:4173 --candidate http://127.0.0.1:4174 --baseline-root qa-input/baseline --candidate-root qa-input/candidate --output full-browser-evidence
+          FULL_EXIT=$?
+          echo "Targeted exit=$TARGET_EXIT; full exit=$FULL_EXIT; actual evidence requires review."
+          test "$TARGET_EXIT" -eq 0 && test "$FULL_EXIT" -eq 0
+      - name: Preserve actual evidence even on failure
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pbe-browser-qa-evidence
+          path: |
+            browser-evidence/
+            full-browser-evidence/
+            baseline-preview.log
+            candidate-preview.log
+          if-no-files-found: warn
+          retention-days: 3
