@@ -68,12 +68,28 @@ async def platform_fonts(page):
     finally:
         await cdp.detach()
 
+async def keyboard_walk(page):
+    """Tab through controls without activating links or submitting anything."""
+    sequence=[]
+    for step in range(160):
+        await page.keyboard.press('Tab')
+        state=await page.evaluate('''() => {
+          const e=document.activeElement;if(!e||e===document.body)return {body:true};
+          const s=getComputedStyle(e),r=e.getBoundingClientRect();
+          const top=document.elementFromPoint(Math.max(0,Math.min(innerWidth-1,r.x+r.width/2)),Math.max(0,Math.min(innerHeight-1,r.y+r.height/2)));
+          return {tag:e.tagName,id:e.id,label:(e.innerText||e.getAttribute('aria-label')||e.getAttribute('name')||'').slice(0,90),href:e.getAttribute('href'),visible:r.width>0&&r.height>0&&s.visibility!=='hidden',outline:s.outlineStyle,outlineWidth:s.outlineWidth,centerUncovered:top===e||e.contains(top),x:r.x,y:r.y,width:r.width,height:r.height};
+        }''')
+        sequence.append(state)
+        if len(sequence)>2 and state==sequence[0]:
+            return {'completedCycle':True,'steps':sequence}
+    return {'completedCycle':False,'steps':sequence}
+
 async def main():
     from playwright.async_api import async_playwright
     OUT.mkdir(exist_ok=False)
     axe=Path(sys.argv[1]).read_text()
     all_results={'mode':'Exact public assets; original Google fonts allowed; all other external requests blocked; laboratory data only',
-                 'fieldCoreWebVitals':None,'renders':[],'accessibility':[],'interactions':[],'performance':[],'network':{}}
+                 'fieldCoreWebVitals':None,'renders':[],'accessibility':[],'interactions':[],'keyboard':[],'performance':[],'network':{}}
     try:
         async with async_playwright() as p:
             browser=await p.chromium.launch(headless=True)
@@ -106,6 +122,9 @@ async def main():
                         await page.set_viewport_size({'width':390,'height':850})
                         await page.goto(origin+'/',wait_until='load');await settle(page)
                         all_results['interactions'].append({'release':label,'tests':await qa.home_interactions(page,5 if label=='baseline' else 6)})
+                        for path in ['/','/bookings']:
+                            await page.goto(origin+path,wait_until='load');await settle(page)
+                            all_results['keyboard'].append({'release':label,'path':path,'width':390,'walk':await keyboard_walk(page)})
                     finally:
                         await c.close()
                 for width in [390,1440]:
